@@ -2,38 +2,90 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
 <meta name="referrer" content="no-referrer">
-<title>バーコード読み取り</title>
+<meta name="apple-mobile-web-app-title" content="立方単価">
+<title>立方単価</title>
 <style>
   * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; background: #111; color: #fff;
-               font: 16px/1.5 system-ui, "Hiragino Sans", "Noto Sans JP", sans-serif; }
-  video { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-  #guide { position: fixed; left: 6%; right: 6%; top: 25%; height: 34%; border: 3px solid #fff; border-radius: 12px;
+  body { margin: 0 auto; max-width: 480px; padding: 16px; background: #f4f5f7; color: #1c2430;
+         font: 16px/1.5 system-ui, "Hiragino Sans", "Noto Sans JP", sans-serif; }
+  h1 { font-size: 20px; margin: 0 0 12px; }
+  h2 { font-size: 15px; margin: 0 0 8px; }
+  .card { background: #fff; border-radius: 12px; padding: 16px; margin-bottom: 16px; }
+  label { display: block; font-size: 14px; margin-bottom: 12px; }
+  input { display: block; width: 100%; font-size: 20px; padding: 10px; margin-top: 4px;
+          border: 1px solid #98a2b0; border-radius: 8px; background: #fff; color: inherit; }
+  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  button { font: inherit; cursor: pointer; }
+  #go { width: 100%; font-size: 18px; font-weight: 700; padding: 12px; border: 0; border-radius: 8px;
+        background: #1f5fa8; color: #fff; }
+  #go:disabled { background: #6c7a8c; }
+  button.main { width: 100%; font-size: 18px; font-weight: 700; padding: 12px; border: 2px solid #1f5fa8;
+                border-radius: 8px; background: #1f5fa8; color: #fff; }
+  button.main:disabled { background: #6c7a8c; border-color: #6c7a8c; }
+  #scan { margin-bottom: 12px; background: #fff; color: #1f5fa8; }
+  #error { color: #a3201c; white-space: pre-wrap; }
+  .name { font-size: 14px; overflow-wrap: anywhere; }
+  .big { font-size: 34px; font-weight: 700; margin: 8px 0; }
+  .big small { font-size: 15px; font-weight: 400; }
+  .minus { color: #a3201c; }
+  table { width: 100%; border-collapse: collapse; font-size: 15px; }
+  td { padding: 7px 0; border-top: 1px solid #e3e6ea; }
+  td:last-child { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .total td { font-weight: 700; }
+  .note { font-size: 12px; color: #55606e; margin: 8px 0 0; }
+  .pick, .past { display: block; width: 100%; text-align: left; background: #fff; color: inherit;
+                 border: 1px solid #c9d0d8; border-radius: 8px; padding: 10px; margin-top: 8px; font-size: 14px; }
+  #camera { position: fixed; inset: 0; background: #111; color: #fff; }
+  #camera video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  #guide { position: absolute; left: 6%; right: 6%; top: 25%; height: 34%; border: 3px solid #fff; border-radius: 12px;
            box-shadow: 0 0 0 100vmax rgba(0, 0, 0, .45); }
-  #guide.ok { border-color: #35d07f; }
-  #panel { position: fixed; left: 0; right: 0; bottom: 0; padding: 16px 20px calc(20px + env(safe-area-inset-bottom));
+  #panel { position: absolute; left: 0; right: 0; bottom: 0; padding: 16px 20px calc(20px + env(safe-area-inset-bottom));
            background: rgba(17, 17, 17, .88); text-align: center; }
   #msg { margin: 0 0 12px; min-height: 3em; }
-  button, a { display: block; width: 100%; padding: 12px; border-radius: 8px; font: inherit; font-weight: 700; }
-  button { border: 0; margin-bottom: 8px; background: #1f5fa8; color: #fff; cursor: pointer; }
-  a { color: #cfe2ff; }
+  #close { background: none; border-color: #cfe2ff; color: #cfe2ff; margin-top: 8px; }
   [hidden] { display: none !important; }
 </style>
 </head>
 <body>
-<!-- バーコードを読むだけの画面。映像は端末の中だけで処理し、どこにも送らない。認証キーや計算はここに置かない。 -->
-<video id="video" playsinline muted autoplay></video>
-<div id="guide"></div>
-<div id="panel">
-  <p id="msg" role="status">カメラを準備しています…</p>
-  <button id="retry" type="button" hidden>カメラを起動する</button>
-  <a id="manual">手で入力する</a>
+<!-- 誰でも見られる場所に置く画面。認証キー・合言葉・仕入れ値はここに書かない。映像は端末の中だけで処理する。 -->
+<h1>立方単価</h1>
+<form id="keyForm" class="card" hidden>
+  <label>合言葉（最初の1回だけ）
+    <input id="key" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" required></label>
+  <button class="main" type="submit">覚えさせる</button>
+  <p id="keyNote" class="note"></p>
+</form>
+<form id="form" class="card" hidden>
+  <button id="scan" class="main" type="button">カメラでJANを読み取る</button>
+  <label>JAN または ASIN
+    <input id="code" autocomplete="off" autocapitalize="characters" enterkeyhint="next" required></label>
+  <div class="pair">
+    <label>仕入れ値（円）<input id="cost" inputmode="numeric" autocomplete="off" required></label>
+    <label>売値（円）<input id="price" inputmode="numeric" autocomplete="off" required></label>
+  </div>
+  <button id="go" class="main" type="submit">立方単価を出す</button>
+</form>
+<div id="error" class="card" role="alert" hidden></div>
+<div id="picks" class="card" hidden></div>
+<div id="result" class="card" aria-live="polite" hidden></div>
+<div id="history" class="card" hidden></div>
+
+<div id="camera" hidden>
+  <video id="video" playsinline muted autoplay></video>
+  <div id="guide"></div>
+  <div id="panel">
+    <p id="msg" role="status"></p>
+    <button id="retry" class="main" type="button" hidden>カメラを起動する</button>
+    <button id="close" class="main" type="button">閉じて手で入力する</button>
+  </div>
 </div>
+
 <script>
-  var APP = 'https://script.google.com/macros/s/AKfycbwpAGVBYBIm4-419fVCdPiASyX_BWmxJ0aiLLo0EWrfbHUZXtfupY7IcTMh2G3M8-EL/exec';
+  // 計算の窓口（Apps Script）。合言葉が合わない依頼は断られる
+  var API = 'https://script.google.com/macros/s/AKfycbwpAGVBYBIm4-419fVCdPiASyX_BWmxJ0aiLLo0EWrfbHUZXtfupY7IcTMh2G3M8-EL/exec';
   // integrity は、配布元の中身が差し替わっていないかの照合
   var LIB = 'https://cdn.jsdelivr.net/npm/barcode-detector@3.2.6/dist/iife/ponyfill.js';
   var LIB_HASH = 'sha256-PjMnuFjBw7RXuzDJyLbJJ2R9NNyfFeu/NqdJ85lbKWw=';
@@ -41,9 +93,138 @@
   var WASM_HASH = 'sha256-mDVM1lPKRd2HVnPDSrSw6ZVnLz7adY1qt5oe2Ld4EfE=';
 
   var $ = function (id) { return document.getElementById(id); };
+  var yen = function (n) { return (n < 0 ? '−' : '') + Math.round(Math.abs(n)).toLocaleString('ja-JP') + '円'; };
+  var half = function (s) { return s.normalize('NFKC').replace(/[\s,、円¥-]/g, ''); };
+
+  // ---- 端末に覚えさせるもの（合言葉と、調べた商品の一覧） ----
+  function load(name, fallback) {
+    try { return JSON.parse(localStorage.getItem('rippo.' + name)) || fallback; } catch (e) { return fallback; }
+  }
+  function save(name, value) {
+    try { localStorage.setItem('rippo.' + name, JSON.stringify(value)); } catch (e) { /* 覚えられなくても計算はできる */ }
+  }
+  var key = load('key', '');
+  var past = load('past', []);
+
+  function same(a, b) { return a.asin === b.asin && a.cost === b.cost && a.price === b.price; }
+
+  function el(tag, text, cls) {
+    var e = document.createElement(tag);
+    if (text != null) e.textContent = text;
+    if (cls) e.className = cls;
+    return e;
+  }
+  function only(id) {
+    ['error', 'picks', 'result'].forEach(function (x) { $(x).hidden = x !== id; });
+  }
+  function fail(msg) { $('error').textContent = msg; only('error'); }
+
+  function askKey(note) {
+    $('keyNote').textContent = note || 'スマホの中にだけ覚えます。';
+    $('keyForm').hidden = false;
+    $('form').hidden = true;
+  }
+
+  async function run() {
+    var code = half($('code').value).toUpperCase();
+    var cost = half($('cost').value), price = half($('price').value);
+    if (!/^\d+$/.test(cost) || !/^\d+$/.test(price)) return fail('仕入れ値と売値を数字で入れてください');
+    $('go').disabled = true;
+    $('go').textContent = '計算中…';
+    only(null);
+    var abort = new AbortController();
+    var timer = setTimeout(function () { abort.abort(); }, 40000);
+    try {
+      // ヘッダーを付けると Apps Script が受け取れないため、本文を文字のまま送る
+      var res = await fetch(API, {
+        method: 'POST', credentials: 'omit', signal: abort.signal,
+        body: JSON.stringify({ key: key, code: code, cost: Number(cost), price: Number(price) })
+      });
+      show(await res.json());
+    } catch (e) {
+      fail('通信に失敗しました。電波を確かめて、もう一度押してください。');
+    }
+    clearTimeout(timer);
+    $('go').disabled = false;
+    $('go').textContent = '立方単価を出す';
+  }
+
+  function show(r) {
+    if (r.badKey) {
+      key = '';
+      save('key', '');
+      return askKey('合言葉が違います。入れ直してください。');
+    }
+    if (r.error) return fail(r.error);
+    if (r.candidates) return showPicks(r.candidates);
+    render(r);
+    past = past.filter(function (p) { return !same(p, r); });
+    past.push(r);
+    if (past.length > 50) past.shift();
+    save('past', past);
+    renderPast();
+  }
+
+  function showPicks(list) {
+    var box = $('picks');
+    box.replaceChildren(el('h2', '同じJANの商品が複数あります。どれですか？'));
+    list.forEach(function (c) {
+      var b = el('button', c.asin + '　' + c.name, 'pick');
+      b.type = 'button';
+      b.onclick = function () { $('code').value = c.asin; run(); };
+      box.append(b);
+    });
+    only('picks');
+  }
+
+  function render(r) {
+    var box = $('result');
+    var link = el('a', r.asin);
+    link.href = 'https://www.amazon.co.jp/dp/' + r.asin;
+    link.target = '_blank';
+    link.rel = 'noopener';
+    var big = el('div', r.rippo.toFixed(3), 'big' + (r.rippo < 0 ? ' minus' : ''));
+    big.append(el('small', ' 円/cm³'));
+    var table = el('table');
+    var row = function (k, v, cls) {
+      var tr = el('tr', null, cls);
+      tr.append(el('td', k), el('td', v));
+      table.append(tr);
+    };
+    row('売値', yen(r.price));
+    row('仕入れ値', yen(-r.cost));
+    row('販売手数料（' + r.referralRate + '%）', yen(-r.referral));
+    row('FBA配送代行手数料', yen(-r.fba));
+    row('粗利', yen(r.profit), 'total');
+    row('箱 ' + r.sides.join('×') + 'cm', r.volume.toLocaleString('ja-JP') + 'cm³');
+    (r.others || []).forEach(function (o) { row('粗利に入れていない費用: ' + o.type, yen(o.amount)); });
+    box.replaceChildren(el('div', r.name, 'name'), link, big, table,
+      el('p', '在庫保管手数料・納品の送料・仕入れのポイントは入っていません。'
+        + (r.basis === 'item' ? '箱の寸法がないため、商品本体の寸法で計算しています。' : ''), 'note'));
+    only('result');
+  }
+
+  function renderPast() {
+    var box = $('history');
+    box.hidden = !past.length;
+    box.replaceChildren(el('h2', '調べた商品（立方単価の高い順）'));
+    past.slice().sort(function (a, b) { return b.rippo - a.rippo; }).forEach(function (r) {
+      var b = el('button', null, 'past');
+      b.type = 'button';
+      b.append(el('strong', r.rippo.toFixed(3) + ' 円/cm³'),
+        el('div', yen(r.cost) + ' → ' + yen(r.price) + '（粗利 ' + yen(r.profit) + '）'), el('div', r.name));
+      b.onclick = function () { render(r); $('result').scrollIntoView(); };
+      box.append(b);
+    });
+    var clear = el('button', '一覧を消す', 'pick');
+    clear.type = 'button';
+    clear.onclick = function () { past = []; save('past', past); renderPast(); };
+    box.append(clear);
+  }
+
+  // ---- カメラ ----
   var video = $('video'), canvas = document.createElement('canvas');
-  var stream = null, reader = null, run = 0; // run: 起動のたびに増やし、古い処理を止める
-  $('manual').href = APP;
+  var stream = null, reader = null, turn = 0; // turn: 起動のたびに増やし、古い処理を止める
 
   function say(text, retry) { $('msg').textContent = text; $('retry').hidden = !retry; }
 
@@ -73,11 +254,13 @@
   }
 
   function stop() {
-    run++;
+    turn++;
     if (stream) stream.getTracks().forEach(function (t) { t.stop(); });
     stream = null;
     video.srcObject = null;
   }
+
+  function closeCamera() { stop(); $('camera').hidden = true; }
 
   /** 画面の白い枠の中だけを切り出す（隣の商品のバーコードを拾わないため）。 */
   function crop() {
@@ -93,8 +276,8 @@
 
   async function start() {
     stop();
-    var me = run;
-    $('guide').className = '';
+    $('camera').hidden = false;
+    var me = turn;
     say('カメラを準備しています…');
     var detector;
     try {
@@ -102,12 +285,12 @@
         audio: false,
         video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }
       });
-      if (me !== run) return got.getTracks().forEach(function (t) { t.stop(); });
+      if (me !== turn) return got.getTracks().forEach(function (t) { t.stop(); });
       stream = got;
       video.srcObject = got;
       await video.play();
     } catch (e) {
-      if (me !== run) return;
+      if (me !== turn) return;
       stop();
       return say(e.name === 'NotAllowedError'
         ? 'カメラが許可されていません。ブラウザの設定でこのページのカメラを許可してから、もう一度押してください。'
@@ -116,17 +299,17 @@
     try {
       detector = await loadReader();
     } catch (e) {
-      if (me !== run) return;
+      if (me !== turn) return;
       stop();
       return say('読み取りの準備に失敗しました。電波を確かめて、もう一度押してください。', true);
     }
-    if (me === run) say('白い枠にバーコードを入れてください');
+    if (me === turn) say('白い枠にバーコードを入れてください');
     scan(detector, me);
   }
 
   async function scan(detector, me) {
     var last = '';
-    while (me === run) {
+    while (me === turn) {
       var codes = [];
       if (video.videoWidth) {
         try {
@@ -135,7 +318,7 @@
           }).filter(function (c, i, all) { return all.indexOf(c) === i; });
         } catch (e) { /* この1コマは飛ばす */ }
       }
-      if (me !== run) return;
+      if (me !== turn) return;
       if (codes.length > 1) say('バーコードが複数入っています。1つだけ枠に入れてください');
       // 読み違いを防ぐため、2コマ続けて同じ番号になったら決める
       if (codes.length === 1 && codes[0] === last) return found(last);
@@ -145,17 +328,40 @@
   }
 
   function found(code) {
-    stop();
-    $('guide').className = 'ok';
+    closeCamera();
     if (navigator.vibrate) navigator.vibrate(80);
-    say(code + ' を読み取りました。計算画面を開いています…');
-    location.href = APP + '?jan=' + code;
+    // 前の商品の値段が残ったまま計算しないよう、商品が変わったら消す
+    if (half($('code').value) !== code) { $('cost').value = ''; $('price').value = ''; }
+    $('code').value = code;
+    only(null);
+    scrollTo(0, 0);
+    $('cost').focus();
   }
 
+  // ---- 操作 ----
+  $('scan').onclick = start;
   $('retry').onclick = start;
-  document.addEventListener('visibilitychange', function () { if (document.hidden) stop(); else start(); });
-  window.addEventListener('pageshow', function (e) { if (e.persisted) start(); }); // 「戻る」で帰ってきたとき
-  start();
+  $('close').onclick = closeCamera;
+  document.addEventListener('visibilitychange', function () {
+    if ($('camera').hidden) return;
+    if (document.hidden) stop(); else start();
+  });
+  $('keyForm').addEventListener('submit', function (e) {
+    e.preventDefault();
+    key = $('key').value.normalize('NFKC').toLowerCase().replace(/[^a-z0-9]/g, '');
+    $('key').value = '';
+    save('key', key);
+    $('keyForm').hidden = true;
+    $('form').hidden = false;
+  });
+  $('form').addEventListener('submit', function (e) {
+    e.preventDefault();
+    document.activeElement.blur();
+    run();
+  });
+
+  renderPast();
+  if (key) { $('form').hidden = false; start(); } else askKey();
 </script>
 </body>
 </html>
