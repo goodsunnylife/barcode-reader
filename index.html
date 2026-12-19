@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>バーコード読み取り</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #111; color: #fff;
+               font: 16px/1.5 system-ui, "Hiragino Sans", "Noto Sans JP", sans-serif; }
+  video { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  #guide { position: fixed; left: 6%; right: 6%; top: 25%; height: 34%; border: 3px solid #fff; border-radius: 12px;
+           box-shadow: 0 0 0 100vmax rgba(0, 0, 0, .45); }
+  #guide.ok { border-color: #35d07f; }
+  #panel { position: fixed; left: 0; right: 0; bottom: 0; padding: 16px 20px calc(20px + env(safe-area-inset-bottom));
+           background: rgba(17, 17, 17, .88); text-align: center; }
+  #msg { margin: 0 0 12px; min-height: 3em; }
+  button, a { display: block; width: 100%; padding: 12px; border-radius: 8px; font: inherit; font-weight: 700; }
+  button { border: 0; margin-bottom: 8px; background: #1f5fa8; color: #fff; cursor: pointer; }
+  a { color: #cfe2ff; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<!-- バーコードを読むだけの画面。映像は端末の中だけで処理し、どこにも送らない。認証キーや計算はここに置かない。 -->
+<video id="video" playsinline muted autoplay></video>
+<div id="guide"></div>
+<div id="panel">
+  <p id="msg" role="status">カメラを準備しています…</p>
+  <button id="retry" type="button" hidden>カメラを起動する</button>
+  <a id="manual">手で入力する</a>
+</div>
+<script>
+  var APP = 'https://script.google.com/macros/s/AKfycbwpAGVBYBIm4-419fVCdPiASyX_BWmxJ0aiLLo0EWrfbHUZXtfupY7IcTMh2G3M8-EL/exec';
+  // integrity は、配布元の中身が差し替わっていないかの照合
+  var LIB = 'https://cdn.jsdelivr.net/npm/barcode-detector@3.2.6/dist/iife/ponyfill.js';
+  var LIB_HASH = 'sha256-PjMnuFjBw7RXuzDJyLbJJ2R9NNyfFeu/NqdJ85lbKWw=';
+  var WASM = 'https://cdn.jsdelivr.net/npm/zxing-wasm@3.1.9/dist/reader/zxing_reader.wasm';
+  var WASM_HASH = 'sha256-mDVM1lPKRd2HVnPDSrSw6ZVnLz7adY1qt5oe2Ld4EfE=';
+
+  var $ = function (id) { return document.getElementById(id); };
+  var video = $('video'), canvas = document.createElement('canvas');
+  var stream = null, reader = null, run = 0; // run: 起動のたびに増やし、古い処理を止める
+  $('manual').href = APP;
+
+  function say(text, retry) { $('msg').textContent = text; $('retry').hidden = !retry; }
+
+  function loadReader() {
+    if (reader) return reader;
+    reader = Promise.all([
+      new Promise(function (ok, ng) {
+        var s = document.createElement('script');
+        s.src = LIB;
+        s.integrity = LIB_HASH;
+        s.crossOrigin = 'anonymous';
+        s.onload = ok;
+        s.onerror = function () { ng(new Error('script')); };
+        document.head.append(s);
+      }),
+      fetch(WASM, { integrity: WASM_HASH }).then(function (r) {
+        if (!r.ok) throw new Error('wasm');
+        return r.arrayBuffer();
+      })
+    ]).then(function (x) {
+      var api = window.BarcodeDetectionAPI;
+      api.prepareZXingModule({ overrides: { wasmBinary: x[1] } });
+      return new api.BarcodeDetector({ formats: ['ean_13', 'ean_8', 'upc_a'] });
+    });
+    reader.catch(function () { reader = null; });
+    return reader;
+  }
+
+  function stop() {
+    run++;
+    if (stream) stream.getTracks().forEach(function (t) { t.stop(); });
+    stream = null;
+    video.srcObject = null;
+  }
+
+  /** 画面の白い枠の中だけを切り出す（隣の商品のバーコードを拾わないため）。 */
+  function crop() {
+    var v = video.getBoundingClientRect(), g = $('guide').getBoundingClientRect();
+    var k = Math.max(v.width / video.videoWidth, v.height / video.videoHeight);
+    var left = (video.videoWidth - v.width / k) / 2, top = (video.videoHeight - v.height / k) / 2;
+    canvas.width = Math.round(g.width / k);
+    canvas.height = Math.round(g.height / k);
+    canvas.getContext('2d', { willReadFrequently: true }).drawImage(video, left + g.left / k, top + g.top / k,
+      canvas.width, canvas.height, 0, 0, canvas.width, canvas.height);
+    return canvas;
+  }
+
+  async function start() {
+    stop();
+    var me = run;
+    $('guide').className = '';
+    say('カメラを準備しています…');
+    var detector;
+    try {
+      var got = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }
+      });
+      if (me !== run) return got.getTracks().forEach(function (t) { t.stop(); });
+      stream = got;
+      video.srcObject = got;
+      await video.play();
+    } catch (e) {
+      if (me !== run) return;
+      stop();
+      return say(e.name === 'NotAllowedError'
+        ? 'カメラが許可されていません。ブラウザの設定でこのページのカメラを許可してから、もう一度押してください。'
+        : 'カメラを起動できませんでした。', true);
+    }
+    try {
+      detector = await loadReader();
+    } catch (e) {
+      if (me !== run) return;
+      stop();
+      return say('読み取りの準備に失敗しました。電波を確かめて、もう一度押してください。', true);
+    }
+    if (me === run) say('白い枠にバーコードを入れてください');
+    scan(detector, me);
+  }
+
+  async function scan(detector, me) {
+    var last = '';
+    while (me === run) {
+      var codes = [];
+      if (video.videoWidth) {
+        try {
+          codes = (await detector.detect(crop())).map(function (b) {
+            return b.rawValue.length === 12 ? '0' + b.rawValue : b.rawValue;
+          }).filter(function (c, i, all) { return all.indexOf(c) === i; });
+        } catch (e) { /* この1コマは飛ばす */ }
+      }
+      if (me !== run) return;
+      if (codes.length > 1) say('バーコードが複数入っています。1つだけ枠に入れてください');
+      // 読み違いを防ぐため、2コマ続けて同じ番号になったら決める
+      if (codes.length === 1 && codes[0] === last) return found(last);
+      last = codes.length === 1 ? codes[0] : '';
+      await new Promise(function (r) { setTimeout(r, 80); });
+    }
+  }
+
+  function found(code) {
+    stop();
+    $('guide').className = 'ok';
+    if (navigator.vibrate) navigator.vibrate(80);
+    say(code + ' を読み取りました。計算画面を開いています…');
+    location.href = APP + '?jan=' + code;
+  }
+
+  $('retry').onclick = start;
+  document.addEventListener('visibilitychange', function () { if (document.hidden) stop(); else start(); });
+  window.addEventListener('pageshow', function (e) { if (e.persisted) start(); }); // 「戻る」で帰ってきたとき
+  start();
+</script>
+</body>
+</html>
